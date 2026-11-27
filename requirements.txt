@@ -33,3 +33,7 @@ uvicorn[standard]==0.54.0
 pwdlib[argon2]==0.4.2
 PyJWT==2.15.1
 python-multipart==0.0.34
+
+
+# Agent Orchestration
+langgraph>=1.2.24,<2.0
