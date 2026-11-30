@@ -1,4 +1,3 @@
-
 from typing import Any, TypedDict
 
 
@@ -8,7 +7,7 @@ class AgentState(TypedDict, total=False):
     """
 
     # Ticket information
-    ticket_id: int
+    ticket_id: str
     description: str
 
     # Classification results

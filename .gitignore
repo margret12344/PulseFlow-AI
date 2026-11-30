@@ -58,3 +58,4 @@ data/processed/
 data/knowledge_base/processed/
 __pycache__/
 *.py[cod]
+!.env.docker.example

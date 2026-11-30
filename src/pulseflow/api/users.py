@@ -2,6 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -17,11 +18,35 @@ Database = Annotated[Session, Depends(get_db)]
 Admin = Annotated[User, Depends(require_admin)]
 
 
+class RolesRead(BaseModel):
+    roles: list[str]
+
+
 @router.get("/me", response_model=UserRead)
 def read_current_user(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> User:
     return current_user
+
+
+@router.get("/me/roles", response_model=RolesRead)
+def read_current_user_roles(
+    db: Database,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> RolesRead:
+    try:
+        roles = db.scalars(
+            select(Role.name)
+            .join(UserRole, UserRole.role_id == Role.id)
+            .where(UserRole.user_id == current_user.id)
+        ).all()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not retrieve roles.",
+        ) from None
+
+    return RolesRead(roles=sorted(set(roles)))
 
 
 @router.post(

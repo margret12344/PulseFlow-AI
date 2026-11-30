@@ -6,9 +6,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pulseflow.api.auth import router as auth_router
+from pulseflow.api.cors import configure_cors
 from pulseflow.api.departments import router as departments_router
 from pulseflow.api.dependencies import get_db
 from pulseflow.api.lookups import router as lookups_router
+from pulseflow.api.reviews import router as reviews_router
 from pulseflow.api.tickets import router as tickets_router
 from pulseflow.api.users import router as users_router
 
@@ -17,6 +19,8 @@ app = FastAPI(
     description="Hospital IT Support Ticket Management API",
     version="0.1.0",
 )
+
+configure_cors(app)
 
 
 @app.get("/health")
@@ -29,6 +33,7 @@ app.include_router(departments_router)
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(lookups_router)
+app.include_router(reviews_router)
 
 
 @app.get("/health/db")

@@ -21,6 +21,7 @@ class TicketRead(BaseModel):
     description: str
     status: str
     priority: str | None
+    category_id: UUID | None
     created_at: datetime
     resolved_at: datetime | None
     assigned_department_id: UUID | None
@@ -144,3 +145,74 @@ class TicketAssignmentRead(BaseModel):
     assigned_by: UUID | None
     assigned_at: datetime
     ended_at: datetime | None
+
+
+class AnalysisRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    ticket_id: UUID
+    predicted_category_id: UUID | None
+    predicted_priority: str | None
+    confidence_score: float | None
+    reasoning: str | None
+    extracted_data: dict[str, Any] | None
+    model_name: str | None
+    model_version: str | None
+    created_at: datetime
+
+
+class ReviewRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    analysis_id: UUID
+    reviewer_id: UUID | None
+    decision: str
+    corrected_category_id: UUID | None
+    corrected_priority: str | None
+    review_notes: str | None
+    reviewed_at: datetime
+
+
+class AnalysisDetailRead(AnalysisRead):
+    review: ReviewRead | None = None
+
+
+class AnalysisQueued(BaseModel):
+    ticket_id: UUID
+    status: Literal["queued"] = "queued"
+
+
+class ReviewCreate(BaseModel):
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
+    decision: Literal["approved", "corrected", "rejected"]
+    corrected_category_id: UUID | None = None
+    corrected_priority: Literal["Low", "Medium", "High", "Critical"] | None = None
+    review_notes: str | None = Field(default=None, max_length=5000)
+
+    @model_validator(mode="after")
+    def validate_decision(self) -> "ReviewCreate":
+        has_corrections = (
+            self.corrected_category_id is not None
+            or self.corrected_priority is not None
+        )
+
+        if self.decision == "corrected" and not has_corrections:
+            raise ValueError(
+                "A corrected review needs a corrected category or priority."
+            )
+
+        if self.decision != "corrected" and has_corrections:
+            raise ValueError(
+                "Only a corrected review can include corrected values."
+            )
+
+        if self.review_notes == "":
+            self.review_notes = None
+
+        return self

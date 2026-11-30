@@ -2,12 +2,13 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import pulseflow.database.models  # noqa: F401
+from pulseflow.agents.runner import analysis_enabled, run_ticket_analysis
 from pulseflow.api.dependencies import get_current_user, get_db, require_admin
 from pulseflow.api.schemas import (
     TicketAssignmentCreate,
@@ -45,6 +46,7 @@ ALLOWED_TRANSITIONS = {
 )
 def create_ticket(
     payload: TicketCreate,
+    background_tasks: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> Ticket:
@@ -70,6 +72,9 @@ def create_ticket(
             status_code=503,
             detail="Could not save the ticket.",
         ) from None
+
+    if analysis_enabled():
+        background_tasks.add_task(run_ticket_analysis, ticket.id)
 
     return ticket
 
