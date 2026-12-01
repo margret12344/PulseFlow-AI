@@ -65,8 +65,11 @@ def priority_badge(priority: str | None) -> str:
 def text_block(text: str) -> str:
     """User text as safe HTML that keeps line breaks."""
 
+    # dir="auto": each block follows its own language, so an English reply
+    # inside the Arabic page is laid out left-to-right (and Arabic right-to-left).
     return (
-        '<div style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8">'
+        '<div dir="auto" style="white-space:pre-wrap;overflow-wrap:anywhere;'
+        'line-height:1.8;text-align:start">'
         f"{esc(text)}</div>"
     )
 

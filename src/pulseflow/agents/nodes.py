@@ -2,6 +2,7 @@
 from typing import Any
 
 from pulseflow.agents.classification import classify_ticket
+from pulseflow.agents.language import detect_language, resolution_instruction
 from pulseflow.agents.priority import assess_priority
 from pulseflow.agents.state import AgentState
 from pulseflow.knowledge_base.retrieval import (
@@ -161,6 +162,7 @@ Rules:
 5. If the context does not contain enough information, say so.
 6. Keep the suggestion clear and actionable.
 7. A human IT specialist must review the suggestion before execution.
+8. Write in the language requested in the prompt.
 
 Return a concise resolution suggestion in Markdown.
 """
@@ -179,6 +181,7 @@ Knowledge base context:
 {context}
 
 Generate a resolution suggestion based strictly on the context.
+{resolution_instruction(detect_language(description))}
 """
 
     try:

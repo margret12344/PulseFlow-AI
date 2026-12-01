@@ -1,0 +1,1439 @@
+[33mcommit 18a0846ff49e617933ba1559e0f29405e19744c8[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m
+Author:     margret12344 <margretatef2@gmail.com>
+AuthorDate: Fri Nov 27 23:08:42 2026 +0200
+Commit:     margret12344 <margretatef2@gmail.com>
+CommitDate: Fri Nov 27 23:08:42 2026 +0200
+
+    feat: implement agent development and orchestration
+
+[1mdiff --git a/pyproject.toml b/pyproject.toml[m
+[1mindex 66dfe75..555fb82 100644[m
+[1m--- a/pyproject.toml[m
+[1m+++ b/pyproject.toml[m
+[36m@@ -11,7 +11,6 @@[m [mreadme = "README.md"[m
+ requires-python = ">=3.11,<3.13"[m
+ license = { file = "LICENSE" }[m
+ [m
+[31m-[m
+ dependencies = [[m
+     "SQLAlchemy>=2.1,<3.0",[m
+     "alembic>=1.20,<2.0",[m
+[36m@@ -20,6 +19,7 @@[m [mdependencies = [[m
+     "PyYAML>=6.0,<7.0",[m
+     "httpx>=0.28,<1.0",[m
+     "langchain-text-splitters>=1.0,<2.0",[m
+[32m+[m[32m    "langgraph>=1.2.24,<2.0",[m
+     "sentence-transformers>=5.0,<6.0",[m
+     "chromadb>=1.0,<2.0",[m
+     "fastapi==0.163.2",[m
+[36m@@ -29,7 +29,6 @@[m [mdependencies = [[m
+     "python-multipart==0.0.34",[m
+ ][m
+ [m
+[31m-[m
+ [tool.setuptools.packages.find][m
+ where = ["src"][m
+ [m
+[36m@@ -39,6 +38,9 @@[m [mpython_files = ["test_*.py"][m
+ python_classes = ["Test*"][m
+ python_functions = ["test_*"][m
+ addopts = "-ra --strict-markers"[m
+[32m+[m[32mmarkers = [[m
+[32m+[m[32m    "integration: tests that require external services such as Ollama, PostgreSQL, or ChromaDB",[m
+[32m+[m[32m][m
+ [m
+ [tool.ruff][m
+ line-length = 88[m
+[36m@@ -47,4 +49,3 @@[m [msrc = ["src", "tests"][m
+ [m
+ [tool.ruff.lint][m
+ select = ["E", "F", "I", "UP", "B"][m
+[31m-[m
+[1mdiff --git a/requirements.txt b/requirements.txt[m
+[1mindex 98d7447..26028ad 100644[m
+[1m--- a/requirements.txt[m
+[1m+++ b/requirements.txt[m
+[36m@@ -32,4 +32,8 @@[m [muvicorn[standard]==0.54.0[m
+ # Authentication[m
+ pwdlib[argon2]==0.4.2[m
+ PyJWT==2.15.1[m
+[31m-python-multipart==0.0.34[m
+\ No newline at end of file[m
+[32m+[m[32mpython-multipart==0.0.34[m
+[32m+[m
+[32m+[m
+[32m+[m[32m# Agent Orchestration[m
+[32m+[m[32mlanggraph>=1.2.24,<2.0[m
+\ No newline at end of file[m
+[1mdiff --git a/src/pulseflow/agents/__init__.py b/src/pulseflow/agents/__init__.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..e69de29[m
+[1mdiff --git a/src/pulseflow/agents/classification.py b/src/pulseflow/agents/classification.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..59eef84[m
+[1m--- /dev/null[m
+[1m+++ b/src/pulseflow/agents/classification.py[m
+[36m@@ -0,0 +1,138 @@[m
+[32m+[m[32mimport json[m
+[32m+[m[32mimport re[m
+[32m+[m[32mfrom typing import Any[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.llm.client import OllamaClient[m
+[32m+[m
+[32m+[m[32mCATEGORIES = [[m
+[32m+[m[32m    "Software Failure",[m
+[32m+[m[32m    "Facilities",[m
+[32m+[m[32m    "Medical Equipment Failure",[m
+[32m+[m[32m    "Network",[m
+[32m+[m[32m    "Access/Permissions",[m
+[32m+[m[32m    "Billing",[m
+[32m+[m[32m][m
+[32m+[m
+[32m+[m
+[32m+[m[32mSYSTEM_PROMPT = """[m
+[32m+[m[32mYou are a hospital IT support ticket classification agent.[m
+[32m+[m
+[32m+[m[32mYour task is to classify IT support tickets into exactly one category.[m
+[32m+[m
+[32m+[m[32mAvailable categories:[m
+[32m+[m[32m- Software Failure[m
+[32m+[m[32m- Facilities[m
+[32m+[m[32m- Medical Equipment Failure[m
+[32m+[m[32m- Network[m
+[32m+[m[32m- Access/Permissions[m
+[32m+[m[32m- Billing[m
+[32m+[m
+[32m+[m[32mRules:[m
+[32m+[m[32m1. Select only one category from the available categories.[m
+[32m+[m[32m2. Do not invent categories.[m
+[32m+[m[32m3. Base your decision only on the ticket description.[m
+[32m+[m[32m4. Return valid JSON only.[m
+[32m+[m[32m5. Confidence must be a number between 0 and 1.[m
+[32m+[m
+[32m+[m[32mRequired JSON format:[m
+[32m+[m[32m{[m
+[32m+[m[32m    "category": "Network",[m
+[32m+[m[32m    "confidence": 0.95,[m
+[32m+[m[32m    "reasoning": "Brief explanation"[m
+[32m+[m[32m}[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass ClassificationError(Exception):[m
+[32m+[m[32m    """Raised when ticket classification fails."""[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef classify_ticket([m
+[32m+[m[32m    description: str,[m
+[32m+[m[32m    llm_client: OllamaClient,[m
+[32m+[m[32m) -> dict[str, Any]:[m
+[32m+[m[32m    """[m
+[32m+[m[32m    Classify a hospital IT support ticket.[m
+[32m+[m
+[32m+[m[32m    Args:[m
+[32m+[m[32m        description: Ticket description.[m
+[32m+[m[32m        llm_client: Existing Ollama client instance.[m
+[32m+[m
+[32m+[m[32m    Returns:[m
+[32m+[m[32m        Dictionary containing category, confidence, and reasoning.[m
+[32m+[m
+[32m+[m[32m    Raises:[m
+[32m+[m[32m        ValueError: If the description is empty.[m
+[32m+[m[32m        ClassificationError: If the model returns invalid output.[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    if not description or not description.strip():[m
+[32m+[m[32m        raise ValueError("Ticket description cannot be empty.")[m
+[32m+[m
+[32m+[m[32m    prompt = f"""[m
+[32m+[m[32mClassify the following hospital IT support ticket.[m
+[32m+[m
+[32m+[m[32mTicket description:[m
+[32m+[m[32m{description}[m
+[32m+[m
+[32m+[m[32mReturn the classification in the required JSON format.[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        response = llm_client.generate([m
+[32m+[m[32m            prompt=prompt,[m
+[32m+[m[32m            system_prompt=SYSTEM_PROMPT,[m
+[32m+[m[32m            num_predict=256,[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        # Extract JSON even if the model wraps it in Markdown.[m
+[32m+[m[32m        match = re.search(r"\{.*\}", response, re.DOTALL)[m
+[32m+[m
+[32m+[m[32m        if not match:[m
+[32m+[m[32m            raise ClassificationError([m
+[32m+[m[32m                "The model did not return a valid JSON object."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        result = json.loads(match.group())[m
+[32m+[m
+[32m+[m[32m        category = result.get("category")[m
+[32m+[m[32m        confidence = result.get("confidence")[m
+[32m+[m[32m        reasoning = result.get("reasoning")[m
+[32m+[m
+[32m+[m[32m        if category not in CATEGORIES:[m
+[32m+[m[32m            raise ClassificationError([m
+[32m+[m[32m                f"Invalid category returned by model: {category}"[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        if ([m
+[32m+[m[32m            not isinstance(confidence, (int, float))[m
+[32m+[m[32m            or isinstance(confidence, bool)[m
+[32m+[m[32m            or not 0 <= confidence <= 1[m
+[32m+[m[32m        ):[m
+[32m+[m[32m            raise ClassificationError([m
+[32m+[m[32m                "Confidence must be a number between 0 and 1."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        if not isinstance(reasoning, str) or not reasoning.strip():[m
+[32m+[m[32m            raise ClassificationError([m
+[32m+[m[32m                "The model did not provide a valid reasoning."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "category": category,[m
+[32m+[m[32m            "confidence": float(confidence),[m
+[32m+[m[32m            "reasoning": reasoning.strip(),[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    except ClassificationError:[m
+[32m+[m[32m        raise[m
+[32m+[m
+[32m+[m[32m    except (json.JSONDecodeError, TypeError, AttributeError) as exc:[m
+[32m+[m[32m        raise ClassificationError([m
+[32m+[m[32m            "Failed to parse the model classification response."[m
+[32m+[m[32m        ) from exc[m
+[32m+[m
+[32m+[m[32m    except Exception as exc:[m
+[32m+[m[32m        raise ClassificationError([m
+[32m+[m[32m            "Ticket classification failed."[m
+[32m+[m[32m        ) from exc[m
+\ No newline at end of file[m
+[1mdiff --git a/src/pulseflow/agents/graph.py b/src/pulseflow/agents/graph.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..4a6afea[m
+[1m--- /dev/null[m
+[1m+++ b/src/pulseflow/agents/graph.py[m
+[36m@@ -0,0 +1,64 @@[m
+[32m+[m
+[32m+[m[32mfrom typing import Any[m
+[32m+[m
+[32m+[m[32mfrom langgraph.graph import END, START, StateGraph[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents.nodes import ([m
+[32m+[m[32m    classification_node,[m
+[32m+[m[32m    priority_node,[m
+[32m+[m[32m    resolution_node,[m
+[32m+[m[32m    retrieval_node,[m
+[32m+[m[32m    safety_node,[m
+[32m+[m[32m)[m
+[32m+[m[32mfrom pulseflow.agents.state import AgentState[m
+[32m+[m[32mfrom pulseflow.llm.client import OllamaClient[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef create_agent_graph(llm_client: OllamaClient) -> Any:[m
+[32m+[m[32m    builder = StateGraph(AgentState)[m
+[32m+[m
+[32m+[m[32m    def run_classification(state: AgentState) -> dict[str, Any]:[m
+[32m+[m[32m        return classification_node(state, llm_client)[m
+[32m+[m
+[32m+[m[32m    def run_priority(state: AgentState) -> dict[str, Any]:[m
+[32m+[m[32m        return priority_node(state, llm_client)[m
+[32m+[m
+[32m+[m[32m    def run_resolution(state: AgentState) -> dict[str, Any]:[m
+[32m+[m[32m        return resolution_node(state, llm_client)[m
+[32m+[m
+[32m+[m[32m    def human_review_node(state: AgentState) -> dict[str, Any]:[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": state.get("status") or "human_review_required",[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    def route_after_safety(state: AgentState) -> str:[m
+[32m+[m[32m        if state.get("safety_passed", False):[m
+[32m+[m[32m            return "resolution"[m
+[32m+[m[32m        return "human_review"[m
+[32m+[m
+[32m+[m[32m    builder.add_node("classification", run_classification)[m
+[32m+[m[32m    builder.add_node("priority", run_priority)[m
+[32m+[m[32m    builder.add_node("retrieval", retrieval_node)[m
+[32m+[m[32m    builder.add_node("safety", safety_node)[m
+[32m+[m[32m    builder.add_node("resolution", run_resolution)[m
+[32m+[m[32m    builder.add_node("human_review", human_review_node)[m
+[32m+[m
+[32m+[m[32m    builder.add_edge(START, "classification")[m
+[32m+[m[32m    builder.add_edge("classification", "priority")[m
+[32m+[m[32m    builder.add_edge("priority", "retrieval")[m
+[32m+[m[32m    builder.add_edge("retrieval", "safety")[m
+[32m+[m
+[32m+[m[32m    builder.add_conditional_edges([m
+[32m+[m[32m        "safety",[m
+[32m+[m[32m        route_after_safety,[m
+[32m+[m[32m        {[m
+[32m+[m[32m            "resolution": "resolution",[m
+[32m+[m[32m            "human_review": "human_review",[m
+[32m+[m[32m        },[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    builder.add_edge("resolution", "human_review")[m
+[32m+[m[32m    builder.add_edge("human_review", END)[m
+[32m+[m
+[32m+[m[32m    return builder.compile()[m
+[1mdiff --git a/src/pulseflow/agents/nodes.py b/src/pulseflow/agents/nodes.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..4c34f18[m
+[1m--- /dev/null[m
+[1m+++ b/src/pulseflow/agents/nodes.py[m
+[36m@@ -0,0 +1,210 @@[m
+[32m+[m
+[32m+[m[32mfrom typing import Any[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents.classification import classify_ticket[m
+[32m+[m[32mfrom pulseflow.agents.priority import assess_priority[m
+[32m+[m[32mfrom pulseflow.agents.state import AgentState[m
+[32m+[m[32mfrom pulseflow.knowledge_base.retrieval import ([m
+[32m+[m[32m    format_retrieved_context,[m
+[32m+[m[32m    retrieve_relevant_chunks,[m
+[32m+[m[32m)[m
+[32m+[m[32mfrom pulseflow.llm.client import OllamaClient[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef classification_node([m
+[32m+[m[32m    state: AgentState,[m
+[32m+[m[32m    llm_client: OllamaClient,[m
+[32m+[m[32m) -> dict[str, Any]:[m
+[32m+[m[32m    """Classify a ticket and return the classification results."""[m
+[32m+[m
+[32m+[m[32m    description = state.get("description", "")[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        result = classify_ticket([m
+[32m+[m[32m            description=description,[m
+[32m+[m[32m            llm_client=llm_client,[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "category": result["category"],[m
+[32m+[m[32m            "category_confidence": result["confidence"],[m
+[32m+[m[32m            "category_reasoning": result["reasoning"],[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    except Exception as exc:[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "errors": [f"Classification failed: {exc}"],[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": "classification_failed",[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef priority_node([m
+[32m+[m[32m    state: AgentState,[m
+[32m+[m[32m    llm_client: OllamaClient,[m
+[32m+[m[32m) -> dict[str, Any]:[m
+[32m+[m[32m    """Assess ticket priority and return the assessment results."""[m
+[32m+[m
+[32m+[m[32m    description = state.get("description", "")[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        result = assess_priority([m
+[32m+[m[32m            description=description,[m
+[32m+[m[32m            llm_client=llm_client,[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "priority": result["priority"],[m
+[32m+[m[32m            "priority_confidence": result["confidence"],[m
+[32m+[m[32m            "priority_reasoning": result["reasoning"],[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    except Exception as exc:[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "errors": [f"Priority assessment failed: {exc}"],[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": "priority_assessment_failed",[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef retrieval_node(state: AgentState) -> dict[str, Any]:[m
+[32m+[m[32m    """Retrieve relevant knowledge base chunks for a ticket."""[m
+[32m+[m
+[32m+[m[32m    description = state.get("description", "")[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        retrieved_chunks = retrieve_relevant_chunks([m
+[32m+[m[32m            description,[m
+[32m+[m[32m            top_k=5,[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        retrieved_context = format_retrieved_context([m
+[32m+[m[32m            retrieved_chunks[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "retrieved_chunks": retrieved_chunks,[m
+[32m+[m[32m            "retrieved_context": retrieved_context,[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    except Exception as exc:[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "retrieved_chunks": [],[m
+[32m+[m[32m            "retrieved_context": "",[m
+[32m+[m[32m            "errors": [f"Knowledge retrieval failed: {exc}"],[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": "retrieval_failed",[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef safety_node(state: AgentState) -> dict[str, Any]:[m
+[32m+[m[32m    """Check whether the retrieved context is sufficient."""[m
+[32m+[m
+[32m+[m[32m    safety_flags: list[str] = [][m
+[32m+[m
+[32m+[m[32m    description = state.get("description", "").strip()[m
+[32m+[m[32m    retrieved_context = state.get("retrieved_context", "").strip()[m
+[32m+[m
+[32m+[m[32m    if not description:[m
+[32m+[m[32m        safety_flags.append("Missing ticket description")[m
+[32m+[m
+[32m+[m[32m    if not retrieved_context:[m
+[32m+[m[32m        safety_flags.append([m
+[32m+[m[32m            "No relevant knowledge base context retrieved"[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m    if not state.get("category"):[m
+[32m+[m[32m        safety_flags.append("Ticket category is missing")[m
+[32m+[m
+[32m+[m[32m    if not state.get("priority"):[m
+[32m+[m[32m        safety_flags.append("Ticket priority is missing")[m
+[32m+[m
+[32m+[m[32m    needs_human_review = bool(safety_flags)[m
+[32m+[m
+[32m+[m[32m    return {[m
+[32m+[m[32m        "safety_flags": safety_flags,[m
+[32m+[m[32m        "safety_passed": not needs_human_review,[m
+[32m+[m[32m        "needs_human_review": needs_human_review,[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef resolution_node([m
+[32m+[m[32m    state: AgentState,[m
+[32m+[m[32m    llm_client: OllamaClient,[m
+[32m+[m[32m) -> dict[str, Any]:[m
+[32m+[m[32m    """Generate a resolution suggestion grounded in retrieved knowledge."""[m
+[32m+[m
+[32m+[m[32m    description = state.get("description", "").strip()[m
+[32m+[m[32m    context = state.get("retrieved_context", "").strip()[m
+[32m+[m
+[32m+[m[32m    if not description or not context:[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "suggested_resolution": "",[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": "resolution_context_missing",[m
+[32m+[m[32m            "errors": [[m
+[32m+[m[32m                "Cannot generate a resolution without ticket details "[m
+[32m+[m[32m                "and knowledge context."[m
+[32m+[m[32m            ],[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    system_prompt = """[m
+[32m+[m[32mYou are a hospital IT support resolution assistant.[m
+[32m+[m
+[32m+[m[32mYour task is to suggest technical solutions for IT support tickets.[m
+[32m+[m
+[32m+[m[32mRules:[m
+[32m+[m[32m1. Use only the information provided in the knowledge base context.[m
+[32m+[m[32m2. Never invent procedures, commands, configurations, or policies.[m
+[32m+[m[32m3. Do not provide medical diagnosis or treatment instructions.[m
+[32m+[m[32m4. Do not recommend actions that could compromise security or patient safety.[m
+[32m+[m[32m5. If the context does not contain enough information, say so.[m
+[32m+[m[32m6. Keep the suggestion clear and actionable.[m
+[32m+[m[32m7. A human IT specialist must review the suggestion before execution.[m
+[32m+[m
+[32m+[m[32mReturn a concise resolution suggestion in Markdown.[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32m    prompt = f"""[m
+[32m+[m[32mTicket description:[m
+[32m+[m[32m{description}[m
+[32m+[m
+[32m+[m[32mCategory:[m
+[32m+[m[32m{state.get("category", "Unknown")}[m
+[32m+[m
+[32m+[m[32mPriority:[m
+[32m+[m[32m{state.get("priority", "Unknown")}[m
+[32m+[m
+[32m+[m[32mKnowledge base context:[m
+[32m+[m[32m{context}[m
+[32m+[m
+[32m+[m[32mGenerate a resolution suggestion based strictly on the context.[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        suggestion = llm_client.generate([m
+[32m+[m[32m            prompt=prompt,[m
+[32m+[m[32m            system_prompt=system_prompt,[m
+[32m+[m[32m            num_predict=512,[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        suggestion = suggestion.strip()[m
+[32m+[m
+[32m+[m[32m        if not suggestion:[m
+[32m+[m[32m            raise ValueError([m
+[32m+[m[32m                "The LLM returned an empty resolution suggestion."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "suggested_resolution": suggestion,[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": "awaiting_human_review",[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    except Exception as exc:[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "suggested_resolution": "",[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": "resolution_generation_failed",[m
+[32m+[m[32m            "errors": [f"Resolution generation failed: {exc}"],[m
+[32m+[m[32m        }[m
+[1mdiff --git a/src/pulseflow/agents/priority.py b/src/pulseflow/agents/priority.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..037e7aa[m
+[1m--- /dev/null[m
+[1m+++ b/src/pulseflow/agents/priority.py[m
+[36m@@ -0,0 +1,116 @@[m
+[32m+[m[32mimport json[m
+[32m+[m[32mimport re[m
+[32m+[m[32mfrom typing import Any[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.llm.client import OllamaClient[m
+[32m+[m
+[32m+[m[32mPRIORITIES = ["Low", "Medium", "High", "Critical"][m
+[32m+[m
+[32m+[m
+[32m+[m[32mSYSTEM_PROMPT = """[m
+[32m+[m[32mYou are a hospital IT support ticket priority assessment agent.[m
+[32m+[m
+[32m+[m[32mAssess the urgency and operational impact of the ticket.[m
+[32m+[m
+[32m+[m[32mAvailable priorities:[m
+[32m+[m[32m- Low: Minor issue with little operational impact.[m
+[32m+[m[32m- Medium: Issue affects an individual user or a limited workflow.[m
+[32m+[m[32m- High: Significant disruption affecting multiple users or an important service.[m
+[32m+[m[32m- Critical: Severe disruption affecting essential hospital IT operations[m
+[32m+[m[32m  or creating an immediate operational risk.[m
+[32m+[m
+[32m+[m[32mRules:[m
+[32m+[m[32m1. Use only the ticket description.[m
+[32m+[m[32m2. Never assume a medical emergency or patient harm from vague wording.[m
+[32m+[m[32m3. Do not classify an issue as Critical without explicit evidence of severe impact.[m
+[32m+[m[32m4. Do not use the ticket's existing status or resolution information.[m
+[32m+[m[32m5. Return valid JSON only.[m
+[32m+[m[32m6. Confidence must be between 0 and 1.[m
+[32m+[m
+[32m+[m[32mRequired JSON:[m
+[32m+[m[32m{[m
+[32m+[m[32m    "priority": "High",[m
+[32m+[m[32m    "confidence": 0.90,[m
+[32m+[m[32m    "reasoning": "Brief explanation"[m
+[32m+[m[32m}[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass PriorityAssessmentError(Exception):[m
+[32m+[m[32m    """Raised when priority assessment fails."""[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef assess_priority([m
+[32m+[m[32m    description: str,[m
+[32m+[m[32m    llm_client: OllamaClient,[m
+[32m+[m[32m) -> dict[str, Any]:[m
+[32m+[m
+[32m+[m[32m    if not description or not description.strip():[m
+[32m+[m[32m        raise ValueError("Ticket description cannot be empty.")[m
+[32m+[m
+[32m+[m[32m    prompt = f"""[m
+[32m+[m[32mAssess the priority of this hospital IT support ticket.[m
+[32m+[m
+[32m+[m[32mTicket description:[m
+[32m+[m[32m{description}[m
+[32m+[m
+[32m+[m[32mReturn the result in the required JSON format.[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        response = llm_client.generate([m
+[32m+[m[32m            prompt=prompt,[m
+[32m+[m[32m            system_prompt=SYSTEM_PROMPT,[m
+[32m+[m[32m            num_predict=256,[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        match = re.search(r"\{.*\}", response, re.DOTALL)[m
+[32m+[m
+[32m+[m[32m        if not match:[m
+[32m+[m[32m            raise PriorityAssessmentError([m
+[32m+[m[32m                "The model did not return a valid JSON object."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        result = json.loads(match.group())[m
+[32m+[m
+[32m+[m[32m        priority = result.get("priority")[m
+[32m+[m[32m        confidence = result.get("confidence")[m
+[32m+[m[32m        reasoning = result.get("reasoning")[m
+[32m+[m
+[32m+[m[32m        if priority not in PRIORITIES:[m
+[32m+[m[32m            raise PriorityAssessmentError([m
+[32m+[m[32m                f"Invalid priority returned: {priority}"[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        if ([m
+[32m+[m[32m            not isinstance(confidence, (int, float))[m
+[32m+[m[32m            or isinstance(confidence, bool)[m
+[32m+[m[32m            or not 0 <= confidence <= 1[m
+[32m+[m[32m        ):[m
+[32m+[m[32m            raise PriorityAssessmentError([m
+[32m+[m[32m                "Confidence must be between 0 and 1."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        if not isinstance(reasoning, str) or not reasoning.strip():[m
+[32m+[m[32m            raise PriorityAssessmentError([m
+[32m+[m[32m                "A valid reasoning is required."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        return {[m
+[32m+[m[32m            "priority": priority,[m
+[32m+[m[32m            "confidence": float(confidence),[m
+[32m+[m[32m            "reasoning": reasoning.strip(),[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m    except PriorityAssessmentError:[m
+[32m+[m[32m        raise[m
+[32m+[m
+[32m+[m[32m    except (json.JSONDecodeError, TypeError, AttributeError) as exc:[m
+[32m+[m[32m        raise PriorityAssessmentError([m
+[32m+[m[32m            "Failed to parse priority assessment response."[m
+[32m+[m[32m        ) from exc[m
+[32m+[m
+[32m+[m[32m    except Exception as exc:[m
+[32m+[m[32m        raise PriorityAssessmentError([m
+[32m+[m[32m            "Priority assessment failed."[m
+[32m+[m[32m        ) from exc[m
+\ No newline at end of file[m
+[1mdiff --git a/src/pulseflow/agents/state.py b/src/pulseflow/agents/state.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..598989c[m
+[1m--- /dev/null[m
+[1m+++ b/src/pulseflow/agents/state.py[m
+[36m@@ -0,0 +1,40 @@[m
+[32m+[m
+[32m+[m[32mfrom typing import Any, TypedDict[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass AgentState(TypedDict, total=False):[m
+[32m+[m[32m    """[m
+[32m+[m[32m    Shared state passed between PulseFlow AI agents.[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    # Ticket information[m
+[32m+[m[32m    ticket_id: int[m
+[32m+[m[32m    description: str[m
+[32m+[m
+[32m+[m[32m    # Classification results[m
+[32m+[m[32m    category: str[m
+[32m+[m[32m    category_confidence: float[m
+[32m+[m[32m    category_reasoning: str[m
+[32m+[m
+[32m+[m[32m    # Priority assessment results[m
+[32m+[m[32m    priority: str[m
+[32m+[m[32m    priority_confidence: float[m
+[32m+[m[32m    priority_reasoning: str[m
+[32m+[m
+[32m+[m[32m    # Knowledge base retrieval[m
+[32m+[m[32m    retrieved_chunks: list[dict[str, Any]][m
+[32m+[m[32m    retrieved_context: str[m
+[32m+[m
+[32m+[m[32m    # Safety checks[m
+[32m+[m[32m    safety_flags: list[str][m
+[32m+[m[32m    safety_passed: bool[m
+[32m+[m
+[32m+[m[32m    # Resolution suggestion[m
+[32m+[m[32m    suggested_resolution: str[m
+[32m+[m
+[32m+[m[32m    # Human review[m
+[32m+[m[32m    needs_human_review: bool[m
+[32m+[m
+[32m+[m[32m    # Workflow tracking[m
+[32m+[m[32m    errors: list[str][m
+[32m+[m[32m    status: str[m
+[1mdiff --git a/tests/integration/test_agent_workflow.py b/tests/integration/test_agent_workflow.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..9d95dca[m
+[1m--- /dev/null[m
+[1m+++ b/tests/integration/test_agent_workflow.py[m
+[36m@@ -0,0 +1,47 @@[m
+[32m+[m
+[32m+[m[32mimport pytest[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents.graph import create_agent_graph[m
+[32m+[m[32mfrom pulseflow.llm.client import OllamaClient[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.mark.integration[m
+[32m+[m[32mdef test_agent_workflow_with_real_ollama():[m
+[32m+[m[32m    llm_client = OllamaClient()[m
+[32m+[m[32m    agent = create_agent_graph(llm_client)[m
+[32m+[m
+[32m+[m[32m    result = agent.invoke([m
+[32m+[m[32m        {[m
+[32m+[m[32m            "ticket_id": 9001,[m
+[32m+[m[32m            "description": ([m
+[32m+[m[32m                "The hospital network connection is unavailable "[m
+[32m+[m[32m                "in the administration department. "[m
+[32m+[m[32m                "Staff cannot access the internal IT system."[m
+[32m+[m[32m            ),[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["ticket_id"] == 9001[m
+[32m+[m[32m    assert result.get("category") in {[m
+[32m+[m[32m        "Software Failure",[m
+[32m+[m[32m        "Facilities",[m
+[32m+[m[32m        "Medical Equipment Failure",[m
+[32m+[m[32m        "Network",[m
+[32m+[m[32m        "Access/Permissions",[m
+[32m+[m[32m        "Billing",[m
+[32m+[m[32m    }[m
+[32m+[m[32m    assert result.get("priority") in {[m
+[32m+[m[32m        "Low",[m
+[32m+[m[32m        "Medium",[m
+[32m+[m[32m        "High",[m
+[32m+[m[32m        "Critical",[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    assert result.get("needs_human_review") is True[m
+[32m+[m
+[32m+[m[32m    if result.get("safety_passed"):[m
+[32m+[m[32m        assert result.get("suggested_resolution")[m
+[32m+[m[32m        assert result.get("status") == "awaiting_human_review"[m
+[32m+[m[32m    else:[m
+[32m+[m[32m        assert not result.get("suggested_resolution")[m
+[32m+[m[32m        assert result.get("status") == "human_review_required"[m
+[1mdiff --git a/tests/unit/test_agent_graph.py b/tests/unit/test_agent_graph.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..b2e6001[m
+[1m--- /dev/null[m
+[1m+++ b/tests/unit/test_agent_graph.py[m
+[36m@@ -0,0 +1,167 @@[m
+[32m+[m
+[32m+[m[32mfrom unittest.mock import MagicMock[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents import graph[m
+[32m+[m[32mfrom pulseflow.agents.graph import create_agent_graph[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_agent_graph_executes_all_nodes(monkeypatch):[m
+[32m+[m[32m    mock_classification = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "category": "Network",[m
+[32m+[m[32m            "category_confidence": 0.95,[m
+[32m+[m[32m            "category_reasoning": "Network connectivity issue",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    mock_priority = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "priority": "High",[m
+[32m+[m[32m            "priority_confidence": 0.90,[m
+[32m+[m[32m            "priority_reasoning": "Major service impact",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    mock_retrieval = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "retrieved_chunks": [{"content": "Network guide"}],[m
+[32m+[m[32m            "retrieved_context": "Network troubleshooting guide",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    mock_safety = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "safety_flags": [],[m
+[32m+[m[32m            "safety_passed": True,[m
+[32m+[m[32m            "needs_human_review": False,[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    mock_resolution = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "suggested_resolution": "Check network connectivity.",[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m            "status": "awaiting_human_review",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    monkeypatch.setattr(graph, "classification_node", mock_classification)[m
+[32m+[m[32m    monkeypatch.setattr(graph, "priority_node", mock_priority)[m
+[32m+[m[32m    monkeypatch.setattr(graph, "retrieval_node", mock_retrieval)[m
+[32m+[m[32m    monkeypatch.setattr(graph, "safety_node", mock_safety)[m
+[32m+[m[32m    monkeypatch.setattr(graph, "resolution_node", mock_resolution)[m
+[32m+[m
+[32m+[m[32m    agent = create_agent_graph(MagicMock())[m
+[32m+[m
+[32m+[m[32m    result = agent.invoke([m
+[32m+[m[32m        {[m
+[32m+[m[32m            "ticket_id": 1,[m
+[32m+[m[32m            "description": "The hospital network is down.",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["category"] == "Network"[m
+[32m+[m[32m    assert result["priority"] == "High"[m
+[32m+[m[32m    assert result["retrieved_context"] == "Network troubleshooting guide"[m
+[32m+[m[32m    assert result["safety_passed"] is True[m
+[32m+[m[32m    assert result["suggested_resolution"] == "Check network connectivity."[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "awaiting_human_review"[m
+[32m+[m
+[32m+[m[32m    mock_classification.assert_called_once()[m
+[32m+[m[32m    mock_priority.assert_called_once()[m
+[32m+[m[32m    mock_retrieval.assert_called_once()[m
+[32m+[m[32m    mock_safety.assert_called_once()[m
+[32m+[m[32m    mock_resolution.assert_called_once()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_agent_graph_routes_unsafe_ticket_to_human_review(monkeypatch):[m
+[32m+[m[32m    mock_safety = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "safety_flags": ["No relevant knowledge base context retrieved"],[m
+[32m+[m[32m            "safety_passed": False,[m
+[32m+[m[32m            "needs_human_review": True,[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    mock_resolution = MagicMock()[m
+[32m+[m
+[32m+[m[32m    monkeypatch.setattr(graph, "classification_node", MagicMock([m
+[32m+[m[32m        return_value={"category": "Network"}[m
+[32m+[m[32m    ))[m
+[32m+[m[32m    monkeypatch.setattr(graph, "priority_node", MagicMock([m
+[32m+[m[32m        return_value={"priority": "High"}[m
+[32m+[m[32m    ))[m
+[32m+[m[32m    monkeypatch.setattr(graph, "retrieval_node", MagicMock([m
+[32m+[m[32m        return_value={"retrieved_context": ""}[m
+[32m+[m[32m    ))[m
+[32m+[m[32m    monkeypatch.setattr(graph, "safety_node", mock_safety)[m
+[32m+[m[32m    monkeypatch.setattr(graph, "resolution_node", mock_resolution)[m
+[32m+[m
+[32m+[m[32m    agent = create_agent_graph(MagicMock())[m
+[32m+[m
+[32m+[m[32m    result = agent.invoke([m
+[32m+[m[32m        {[m
+[32m+[m[32m            "ticket_id": 2,[m
+[32m+[m[32m            "description": "Network is unavailable.",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["safety_passed"] is False[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "human_review_required"[m
+[32m+[m
+[32m+[m[32m    mock_resolution.assert_not_called()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_agent_graph_preserves_ticket_information(monkeypatch):[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        graph,[m
+[32m+[m[32m        "classification_node",[m
+[32m+[m[32m        MagicMock(return_value={"category": "Software Failure"}),[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        graph,[m
+[32m+[m[32m        "priority_node",[m
+[32m+[m[32m        MagicMock(return_value={"priority": "Medium"}),[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        graph,[m
+[32m+[m[32m        "retrieval_node",[m
+[32m+[m[32m        MagicMock(return_value={"retrieved_context": "Software guide"}),[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        graph,[m
+[32m+[m[32m        "safety_node",[m
+[32m+[m[32m        MagicMock([m
+[32m+[m[32m            return_value={[m
+[32m+[m[32m                "safety_passed": True,[m
+[32m+[m[32m                "safety_flags": [],[m
+[32m+[m[32m            }[m
+[32m+[m[32m        ),[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        graph,[m
+[32m+[m[32m        "resolution_node",[m
+[32m+[m[32m        MagicMock([m
+[32m+[m[32m            return_value={[m
+[32m+[m[32m                "suggested_resolution": "Restart the application.",[m
+[32m+[m[32m                "needs_human_review": True,[m
+[32m+[m[32m                "status": "awaiting_human_review",[m
+[32m+[m[32m            }[m
+[32m+[m[32m        ),[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    agent = create_agent_graph(MagicMock())[m
+[32m+[m
+[32m+[m[32m    result = agent.invoke([m
+[32m+[m[32m        {[m
+[32m+[m[32m            "ticket_id": 123,[m
+[32m+[m[32m            "description": "Application is not responding.",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["ticket_id"] == 123[m
+[32m+[m[32m    assert result["description"] == "Application is not responding."[m
+[32m+[m[32m    assert result["category"] == "Software Failure"[m
+[32m+[m[32m    assert result["suggested_resolution"] == "Restart the application."[m
+[1mdiff --git a/tests/unit/test_agent_nodes.py b/tests/unit/test_agent_nodes.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..7c42d4a[m
+[1m--- /dev/null[m
+[1m+++ b/tests/unit/test_agent_nodes.py[m
+[36m@@ -0,0 +1,90 @@[m
+[32m+[m
+[32m+[m[32mfrom unittest.mock import MagicMock[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents import nodes[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_classification_node_success(monkeypatch):[m
+[32m+[m[32m    mock_classify = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "category": "Network",[m
+[32m+[m[32m            "confidence": 0.95,[m
+[32m+[m[32m            "reasoning": "Network connectivity issue",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monkeypatch.setattr(nodes, "classify_ticket", mock_classify)[m
+[32m+[m
+[32m+[m[32m    state = {"description": "The hospital network is down."}[m
+[32m+[m[32m    llm_client = MagicMock()[m
+[32m+[m
+[32m+[m[32m    result = nodes.classification_node(state, llm_client)[m
+[32m+[m
+[32m+[m[32m    assert result["category"] == "Network"[m
+[32m+[m[32m    assert result["category_confidence"] == 0.95[m
+[32m+[m[32m    assert result["category_reasoning"] == "Network connectivity issue"[m
+[32m+[m
+[32m+[m[32m    mock_classify.assert_called_once_with([m
+[32m+[m[32m        description=state["description"],[m
+[32m+[m[32m        llm_client=llm_client,[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_classification_node_failure(monkeypatch):[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        nodes,[m
+[32m+[m[32m        "classify_ticket",[m
+[32m+[m[32m        MagicMock(side_effect=ValueError("Invalid description")),[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    result = nodes.classification_node([m
+[32m+[m[32m        {"description": "Test ticket"},[m
+[32m+[m[32m        MagicMock(),[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "classification_failed"[m
+[32m+[m[32m    assert len(result["errors"]) == 1[m
+[32m+[m[32m    assert "Classification failed" in result["errors"][0][m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_priority_node_success(monkeypatch):[m
+[32m+[m[32m    mock_assess = MagicMock([m
+[32m+[m[32m        return_value={[m
+[32m+[m[32m            "priority": "Critical",[m
+[32m+[m[32m            "confidence": 0.98,[m
+[32m+[m[32m            "reasoning": "Major service outage",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monkeypatch.setattr(nodes, "assess_priority", mock_assess)[m
+[32m+[m
+[32m+[m[32m    state = {"description": "The entire hospital network is down."}[m
+[32m+[m[32m    llm_client = MagicMock()[m
+[32m+[m
+[32m+[m[32m    result = nodes.priority_node(state, llm_client)[m
+[32m+[m
+[32m+[m[32m    assert result["priority"] == "Critical"[m
+[32m+[m[32m    assert result["priority_confidence"] == 0.98[m
+[32m+[m[32m    assert result["priority_reasoning"] == "Major service outage"[m
+[32m+[m
+[32m+[m[32m    mock_assess.assert_called_once_with([m
+[32m+[m[32m        description=state["description"],[m
+[32m+[m[32m        llm_client=llm_client,[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_priority_node_failure(monkeypatch):[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        nodes,[m
+[32m+[m[32m        "assess_priority",[m
+[32m+[m[32m        MagicMock(side_effect=ValueError("Invalid description")),[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    result = nodes.priority_node([m
+[32m+[m[32m        {"description": "Test ticket"},[m
+[32m+[m[32m        MagicMock(),[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "priority_assessment_failed"[m
+[32m+[m[32m    assert len(result["errors"]) == 1[m
+[32m+[m[32m    assert "Priority assessment failed" in result["errors"][0][m
+[1mdiff --git a/tests/unit/test_classification.py b/tests/unit/test_classification.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..1297128[m
+[1m--- /dev/null[m
+[1m+++ b/tests/unit/test_classification.py[m
+[36m@@ -0,0 +1,95 @@[m
+[32m+[m[32mfrom unittest.mock import Mock[m
+[32m+[m
+[32m+[m[32mimport pytest[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents.classification import ([m
+[32m+[m[32m    CATEGORIES,[m
+[32m+[m[32m    ClassificationError,[m
+[32m+[m[32m    classify_ticket,[m
+[32m+[m[32m)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.fixture[m
+[32m+[m[32mdef llm_client():[m
+[32m+[m[32m    return Mock()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_classify_network_ticket(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = """[m
+[32m+[m[32m    {[m
+[32m+[m[32m        "category": "Network",[m
+[32m+[m[32m        "confidence": 0.95,[m
+[32m+[m[32m        "reasoning": "The user cannot connect to the hospital network."[m
+[32m+[m[32m    }[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    result = classify_ticket([m
+[32m+[m[32m        "The hospital network is not working.",[m
+[32m+[m[32m        llm_client,[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["category"] == "Network"[m
+[32m+[m[32m    assert result["confidence"] == 0.95[m
+[32m+[m[32m    assert result["reasoning"][m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_classify_software_ticket(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = """[m
+[32m+[m[32m    {[m
+[32m+[m[32m        "category": "Software Failure",[m
+[32m+[m[32m        "confidence": 0.91,[m
+[32m+[m[32m        "reasoning": "The application crashes."[m
+[32m+[m[32m    }[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    result = classify_ticket([m
+[32m+[m[32m        "The hospital application crashes when opened.",[m
+[32m+[m[32m        llm_client,[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["category"] == "Software Failure"[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_empty_description_raises_error(llm_client):[m
+[32m+[m[32m    with pytest.raises(ValueError):[m
+[32m+[m[32m        classify_ticket("", llm_client)[m
+[32m+[m
+[32m+[m[32m    llm_client.generate.assert_not_called()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_invalid_category_raises_error(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = """[m
+[32m+[m[32m    {[m
+[32m+[m[32m        "category": "Hardware",[m
+[32m+[m[32m        "confidence": 0.9,[m
+[32m+[m[32m        "reasoning": "Hardware issue."[m
+[32m+[m[32m    }[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    with pytest.raises(ClassificationError):[m
+[32m+[m[32m        classify_ticket("Computer issue", llm_client)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_invalid_confidence_raises_error(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = """[m
+[32m+[m[32m    {[m
+[32m+[m[32m        "category": "Network",[m
+[32m+[m[32m        "confidence": 1.5,[m
+[32m+[m[32m        "reasoning": "Network issue."[m
+[32m+[m[32m    }[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    with pytest.raises(ClassificationError):[m
+[32m+[m[32m        classify_ticket("Network issue", llm_client)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_invalid_json_raises_error(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = "Invalid response"[m
+[32m+[m
+[32m+[m[32m    with pytest.raises(ClassificationError):[m
+[32m+[m[32m        classify_ticket("Network issue", llm_client)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_all_categories_are_defined():[m
+[32m+[m[32m    assert len(CATEGORIES) == 6[m
+[32m+[m[32m    assert "Network" in CATEGORIES[m
+\ No newline at end of file[m
+[1mdiff --git a/tests/unit/test_priority.py b/tests/unit/test_priority.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..5dfb1a3[m
+[1m--- /dev/null[m
+[1m+++ b/tests/unit/test_priority.py[m
+[36m@@ -0,0 +1,89 @@[m
+[32m+[m
+[32m+[m[32mimport json[m
+[32m+[m[32mfrom unittest.mock import MagicMock[m
+[32m+[m
+[32m+[m[32mimport pytest[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents.priority import ([m
+[32m+[m[32m    PRIORITIES,[m
+[32m+[m[32m    PriorityAssessmentError,[m
+[32m+[m[32m    assess_priority,[m
+[32m+[m[32m)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.fixture[m
+[32m+[m[32mdef llm_client():[m
+[32m+[m[32m    return MagicMock()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef mock_response([m
+[32m+[m[32m    priority="High",[m
+[32m+[m[32m    confidence=0.95,[m
+[32m+[m[32m    reasoning="Significant service impact",[m
+[32m+[m[32m):[m
+[32m+[m[32m    return json.dumps([m
+[32m+[m[32m        {[m
+[32m+[m[32m            "priority": priority,[m
+[32m+[m[32m            "confidence": confidence,[m
+[32m+[m[32m            "reasoning": reasoning,[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.mark.parametrize("priority", PRIORITIES)[m
+[32m+[m[32mdef test_assess_priority_valid_response(llm_client, priority):[m
+[32m+[m[32m    llm_client.generate.return_value = mock_response(priority=priority)[m
+[32m+[m
+[32m+[m[32m    result = assess_priority([m
+[32m+[m[32m        description="The hospital system is experiencing an issue.",[m
+[32m+[m[32m        llm_client=llm_client,[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["priority"] == priority[m
+[32m+[m[32m    assert result["confidence"] == 0.95[m
+[32m+[m[32m    assert result["reasoning"] == "Significant service impact"[m
+[32m+[m[32m    llm_client.generate.assert_called_once()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_assess_priority_empty_description(llm_client):[m
+[32m+[m[32m    with pytest.raises(ValueError):[m
+[32m+[m[32m        assess_priority("", llm_client)[m
+[32m+[m
+[32m+[m[32m    llm_client.generate.assert_not_called()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_assess_priority_invalid_priority(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = mock_response(priority="Urgent")[m
+[32m+[m
+[32m+[m[32m    with pytest.raises(PriorityAssessmentError):[m
+[32m+[m[32m        assess_priority("System is not working.", llm_client)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.mark.parametrize("confidence", [-0.1, 1.1, True, "high"])[m
+[32m+[m[32mdef test_assess_priority_invalid_confidence(llm_client, confidence):[m
+[32m+[m[32m    llm_client.generate.return_value = mock_response([m
+[32m+[m[32m        confidence=confidence[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    with pytest.raises(PriorityAssessmentError):[m
+[32m+[m[32m        assess_priority("System is not working.", llm_client)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_assess_priority_invalid_json(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = "This is not valid JSON"[m
+[32m+[m
+[32m+[m[32m    with pytest.raises(PriorityAssessmentError):[m
+[32m+[m[32m        assess_priority("System is not working.", llm_client)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_assess_priority_missing_reasoning(llm_client):[m
+[32m+[m[32m    llm_client.generate.return_value = json.dumps([m
+[32m+[m[32m        {[m
+[32m+[m[32m            "priority": "High",[m
+[32m+[m[32m            "confidence": 0.9,[m
+[32m+[m[32m            "reasoning": "",[m
+[32m+[m[32m        }[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    with pytest.raises(PriorityAssessmentError):[m
+[32m+[m[32m        assess_priority("System is not working.", llm_client)[m
+[1mdiff --git a/tests/unit/test_resolution_node.py b/tests/unit/test_resolution_node.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..0674ae5[m
+[1m--- /dev/null[m
+[1m+++ b/tests/unit/test_resolution_node.py[m
+[36m@@ -0,0 +1,104 @@[m
+[32m+[m
+[32m+[m[32mfrom unittest.mock import MagicMock[m
+[32m+[m
+[32m+[m[32mimport pytest[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents.nodes import resolution_node[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.fixture[m
+[32m+[m[32mdef llm_client():[m
+[32m+[m[32m    client = MagicMock()[m
+[32m+[m[32m    client.generate.return_value = ([m
+[32m+[m[32m        "1. Check the network connection.\n"[m
+[32m+[m[32m        "2. Follow the documented troubleshooting steps."[m
+[32m+[m[32m    )[m
+[32m+[m[32m    return client[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.fixture[m
+[32m+[m[32mdef valid_state():[m
+[32m+[m[32m    return {[m
+[32m+[m[32m        "description": "The hospital network is down.",[m
+[32m+[m[32m        "category": "Network",[m
+[32m+[m[32m        "priority": "High",[m
+[32m+[m[32m        "retrieved_context": ([m
+[32m+[m[32m            "Network troubleshooting guide: "[m
+[32m+[m[32m            "Check the network connection and router status."[m
+[32m+[m[32m        ),[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_resolution_node_success(llm_client, valid_state):[m
+[32m+[m[32m    result = resolution_node(valid_state, llm_client)[m
+[32m+[m
+[32m+[m[32m    assert result["suggested_resolution"] != ""[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "awaiting_human_review"[m
+[32m+[m
+[32m+[m[32m    llm_client.generate.assert_called_once()[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@pytest.mark.parametrize([m
+[32m+[m[32m    "field",[m
+[32m+[m[32m    ["description", "retrieved_context"],[m
+[32m+[m[32m)[m
+[32m+[m[32mdef test_resolution_node_missing_context([m
+[32m+[m[32m    llm_client,[m
+[32m+[m[32m    valid_state,[m
+[32m+[m[32m    field,[m
+[32m+[m[32m):[m
+[32m+[m[32m    valid_state[field] = ""[m
+[32m+[m
+[32m+[m[32m    result = resolution_node(valid_state, llm_client)[m
+[32m+[m
+[32m+[m[32m    assert result["suggested_resolution"] == ""[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "resolution_context_missing"[m
+[32m+[m[32m    assert result["errors"][m
+[32m+[m
+[32m+[m[32m    llm_client.generate.assert_not_called()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_resolution_node_empty_llm_response([m
+[32m+[m[32m    llm_client,[m
+[32m+[m[32m    valid_state,[m
+[32m+[m[32m):[m
+[32m+[m[32m    llm_client.generate.return_value = "   "[m
+[32m+[m
+[32m+[m[32m    result = resolution_node(valid_state, llm_client)[m
+[32m+[m
+[32m+[m[32m    assert result["suggested_resolution"] == ""[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "resolution_generation_failed"[m
+[32m+[m[32m    assert "Resolution generation failed" in result["errors"][0][m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_resolution_node_llm_failure([m
+[32m+[m[32m    llm_client,[m
+[32m+[m[32m    valid_state,[m
+[32m+[m[32m):[m
+[32m+[m[32m    llm_client.generate.side_effect = RuntimeError([m
+[32m+[m[32m        "Ollama connection failed"[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    result = resolution_node(valid_state, llm_client)[m
+[32m+[m
+[32m+[m[32m    assert result["suggested_resolution"] == ""[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "resolution_generation_failed"[m
+[32m+[m[32m    assert "Resolution generation failed" in result["errors"][0][m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_resolution_node_uses_knowledge_context([m
+[32m+[m[32m    llm_client,[m
+[32m+[m[32m    valid_state,[m
+[32m+[m[32m):[m
+[32m+[m[32m    resolution_node(valid_state, llm_client)[m
+[32m+[m
+[32m+[m[32m    call_args = llm_client.generate.call_args[m
+[32m+[m
+[32m+[m[32m    assert valid_state["description"] in call_args.kwargs["prompt"][m
+[32m+[m[32m    assert valid_state["retrieved_context"] in call_args.kwargs["prompt"][m
+[32m+[m[32m    assert call_args.kwargs["num_predict"] == 512[m
+[32m+[m
+[1mdiff --git a/tests/unit/test_retrieval_node.py b/tests/unit/test_retrieval_node.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..fd5ff68[m
+[1m--- /dev/null[m
+[1m+++ b/tests/unit/test_retrieval_node.py[m
+[36m@@ -0,0 +1,56 @@[m
+[32m+[m
+[32m+[m[32mfrom unittest.mock import MagicMock[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents import nodes[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_retrieval_node_success(monkeypatch):[m
+[32m+[m[32m    mock_chunks = [[m
+[32m+[m[32m        {"content": "Network troubleshooting guide"},[m
+[32m+[m[32m        {"content": "Router configuration steps"},[m
+[32m+[m[32m    ][m
+[32m+[m
+[32m+[m[32m    mock_retrieve = MagicMock(return_value=mock_chunks)[m
+[32m+[m[32m    mock_format = MagicMock(return_value="Retrieved knowledge context")[m
+[32m+[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        nodes,[m
+[32m+[m[32m        "retrieve_relevant_chunks",[m
+[32m+[m[32m        mock_retrieve,[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        nodes,[m
+[32m+[m[32m        "format_retrieved_context",[m
+[32m+[m[32m        mock_format,[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    state = {"description": "Hospital network is down."}[m
+[32m+[m
+[32m+[m[32m    result = nodes.retrieval_node(state)[m
+[32m+[m
+[32m+[m[32m    assert result["retrieved_chunks"] == mock_chunks[m
+[32m+[m[32m    assert result["retrieved_context"] == "Retrieved knowledge context"[m
+[32m+[m
+[32m+[m[32m    mock_retrieve.assert_called_once_with([m
+[32m+[m[32m        "Hospital network is down.",[m
+[32m+[m[32m        top_k=5,[m
+[32m+[m[32m    )[m
+[32m+[m[32m    mock_format.assert_called_once_with(mock_chunks)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_retrieval_node_failure(monkeypatch):[m
+[32m+[m[32m    monkeypatch.setattr([m
+[32m+[m[32m        nodes,[m
+[32m+[m[32m        "retrieve_relevant_chunks",[m
+[32m+[m[32m        MagicMock(side_effect=RuntimeError("Chroma unavailable")),[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    result = nodes.retrieval_node([m
+[32m+[m[32m        {"description": "Hospital network is down."}[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    assert result["retrieved_chunks"] == [][m
+[32m+[m[32m    assert result["retrieved_context"] == ""[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m[32m    assert result["status"] == "retrieval_failed"[m
+[32m+[m[32m    assert "Knowledge retrieval failed" in result["errors"][0][m
+[1mdiff --git a/tests/unit/test_safety_node.py b/tests/unit/test_safety_node.py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..3e105e3[m
+[1m--- /dev/null[m
+[1m+++ b/tests/unit/test_safety_node.py[m
+[36m@@ -0,0 +1,72 @@[m
+[32m+[m
+[32m+[m[32mfrom pulseflow.agents.nodes import safety_node[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_safety_node_passes_with_complete_data():[m
+[32m+[m[32m    state = {[m
+[32m+[m[32m        "description": "The hospital network is down.",[m
+[32m+[m[32m        "category": "Network",[m
+[32m+[m[32m        "priority": "High",[m
+[32m+[m[32m        "retrieved_context": "Network troubleshooting instructions.",[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    result = safety_node(state)[m
+[32m+[m
+[32m+[m[32m    assert result["safety_passed"] is True[m
+[32m+[m[32m    assert result["safety_flags"] == [][m
+[32m+[m[32m    assert result["needs_human_review"] is False[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_safety_node_flags_missing_description():[m
+[32m+[m[32m    state = {[m
+[32m+[m[32m        "description": "",[m
+[32m+[m[32m        "category": "Network",[m
+[32m+[m[32m        "priority": "High",[m
+[32m+[m[32m        "retrieved_context": "Network troubleshooting instructions.",[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    result = safety_node(state)[m
+[32m+[m
+[32m+[m[32m    assert result["safety_passed"] is False[m
+[32m+[m[32m    assert "Missing ticket description" in result["safety_flags"][m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_safety_node_flags_missing_context():[m
+[32m+[m[32m    state = {[m
+[32m+[m[32m        "description": "The hospital network is down.",[m
+[32m+[m[32m        "category": "Network",[m
+[32m+[m[32m        "priority": "High",[m
+[32m+[m[32m        "retrieved_context": "",[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    result = safety_node(state)[m
+[32m+[m
+[32m+[m[32m    assert result["safety_passed"] is False[m
+[32m+[m[32m    assert ([m
+[32m+[m[32m        "No relevant knowledge base context retrieved"[m
+[32m+[m[32m        in result["safety_flags"][m
+[32m+[m[32m    )[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_safety_node_flags_missing_category_and_priority():[m
+[32m+[m[32m    state = {[m
+[32m+[m[32m        "description": "The hospital network is down.",[m
+[32m+[m[32m        "retrieved_context": "Network troubleshooting instructions.",[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    result = safety_node(state)[m
+[32m+[m
+[32m+[m[32m    assert result["safety_passed"] is False[m
+[32m+[m[32m    assert "Ticket category is missing" in result["safety_flags"][m
+[32m+[m[32m    assert "Ticket priority is missing" in result["safety_flags"][m
+[32m+[m[32m    assert result["needs_human_review"] is True[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_safety_node_flags_all_missing_data():[m
+[32m+[m[32m    result = safety_node({})[m
+[32m+[m
+[32m+[m[32m    assert result["safety_passed"] is False[m
+[32m+[m[32m    assert len(result["safety_flags"]) == 4[m
+[32m+[m[32m    assert result["needs_human_review"] is True[m

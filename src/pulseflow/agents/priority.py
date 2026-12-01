@@ -2,9 +2,23 @@ import json
 import re
 from typing import Any
 
+from pulseflow.agents.language import detect_language, free_text_instruction
 from pulseflow.llm.client import OllamaClient
 
 PRIORITIES = ["Low", "Medium", "High", "Critical"]
+
+# A small model sometimes translates the priority when the ticket is in Arabic.
+# These are accepted and mapped back to the exact English value.
+PRIORITY_ALIASES = {
+    "منخفضة": "Low",
+    "منخفض": "Low",
+    "متوسطة": "Medium",
+    "متوسط": "Medium",
+    "عالية": "High",
+    "عالي": "High",
+    "حرجة": "Critical",
+    "حرج": "Critical",
+}
 
 
 SYSTEM_PROMPT = """
@@ -26,6 +40,9 @@ Rules:
 4. Do not use the ticket's existing status or resolution information.
 5. Return valid JSON only.
 6. Confidence must be between 0 and 1.
+7. The "priority" value must always be one of Low, Medium, High, Critical, in
+   English, even if the ticket is written in another language. Never translate
+   it.
 
 Required JSON:
 {
@@ -40,6 +57,24 @@ class PriorityAssessmentError(Exception):
     """Raised when priority assessment fails."""
 
 
+def normalize_priority(value: Any) -> Any:
+    """Map a model answer to an exact priority name when it clearly is one."""
+
+    if not isinstance(value, str):
+        return value
+
+    cleaned = value.strip()
+
+    if cleaned in PRIORITIES:
+        return cleaned
+
+    for priority in PRIORITIES:
+        if priority.casefold() == cleaned.casefold():
+            return priority
+
+    return PRIORITY_ALIASES.get(cleaned, cleaned)
+
+
 def assess_priority(
     description: str,
     llm_client: OllamaClient,
@@ -48,6 +83,10 @@ def assess_priority(
     if not description or not description.strip():
         raise ValueError("Ticket description cannot be empty.")
 
+    language_rule = free_text_instruction(
+        detect_language(description), 'the "reasoning" value'
+    )
+
     prompt = f"""
 Assess the priority of this hospital IT support ticket.
 
@@ -55,6 +94,8 @@ Ticket description:
 {description}
 
 Return the result in the required JSON format.
+{language_rule}
+The "priority" value must stay in English: Low, Medium, High or Critical.
 """
 
     try:
@@ -73,7 +114,7 @@ Return the result in the required JSON format.
 
         result = json.loads(match.group())
 
-        priority = result.get("priority")
+        priority = normalize_priority(result.get("priority"))
         confidence = result.get("confidence")
         reasoning = result.get("reasoning")
 
