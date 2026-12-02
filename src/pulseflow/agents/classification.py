@@ -1,7 +1,6 @@
-import json
-import re
 from typing import Any
 
+from pulseflow.agents.json_utils import parse_model_json, snippet
 from pulseflow.agents.language import detect_language, free_text_instruction
 from pulseflow.llm.client import OllamaClient
 
@@ -108,9 +107,8 @@ def classify_ticket(
     if not description or not description.strip():
         raise ValueError("Ticket description cannot be empty.")
 
-    language_rule = free_text_instruction(
-        detect_language(description), 'the "reasoning" value'
-    )
+    language = detect_language(description)
+    language_rule = free_text_instruction(language, 'the "reasoning" value')
 
     prompt = f"""
 Classify the following hospital IT support ticket.
@@ -127,18 +125,18 @@ The "category" value must stay in English, exactly as listed.
         response = llm_client.generate(
             prompt=prompt,
             system_prompt=SYSTEM_PROMPT,
-            num_predict=256,
+            # Arabic needs many more tokens than English for the same text.
+            num_predict=512 if language == "ar" else 256,
+            json_mode=True,
         )
 
-        # Extract JSON even if the model wraps it in Markdown.
-        match = re.search(r"\{.*\}", response, re.DOTALL)
+        result = parse_model_json(response, value_key="category")
 
-        if not match:
+        if result is None:
             raise ClassificationError(
-                "The model did not return a valid JSON object."
+                "The model did not return a valid JSON object: "
+                f"{snippet(response)}"
             )
-
-        result = json.loads(match.group())
 
         category = normalize_category(result.get("category"))
         confidence = result.get("confidence")
@@ -172,7 +170,7 @@ The "category" value must stay in English, exactly as listed.
     except ClassificationError:
         raise
 
-    except (json.JSONDecodeError, TypeError, AttributeError) as exc:
+    except (TypeError, AttributeError) as exc:
         raise ClassificationError(
             "Failed to parse the model classification response."
         ) from exc

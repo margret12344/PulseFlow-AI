@@ -29,8 +29,12 @@ class OllamaClient:
         prompt: str,
         system_prompt: str | None = None,
         num_predict: int = 512,
+        json_mode: bool = False,
     ) -> str:
-        """Generate a response from the configured Ollama model."""
+        """Generate a response from the configured Ollama model.
+
+        With ``json_mode`` Ollama only produces syntactically valid JSON.
+        """
 
         if not self.settings.model:
             raise LLMRequestError(
@@ -69,6 +73,9 @@ class OllamaClient:
                 "num_predict": num_predict,
             },
         }
+
+        if json_mode:
+            payload["format"] = "json"
 
         for attempt in range(self.settings.max_retries + 1):
             try:

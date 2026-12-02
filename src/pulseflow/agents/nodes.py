@@ -167,6 +167,8 @@ Rules:
 Return a concise resolution suggestion in Markdown.
 """
 
+    language = detect_language(description)
+
     prompt = f"""
 Ticket description:
 {description}
@@ -181,14 +183,15 @@ Knowledge base context:
 {context}
 
 Generate a resolution suggestion based strictly on the context.
-{resolution_instruction(detect_language(description))}
+{resolution_instruction(language)}
 """
 
     try:
         suggestion = llm_client.generate(
             prompt=prompt,
             system_prompt=system_prompt,
-            num_predict=512,
+            # Arabic needs many more tokens than English for the same text.
+            num_predict=1024 if language == "ar" else 512,
         )
 
         suggestion = suggestion.strip()

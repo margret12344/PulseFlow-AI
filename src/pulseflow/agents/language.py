@@ -53,7 +53,11 @@ def resolution_instruction(language: str) -> str:
             "Arabic, because the ticket is written in Arabic. The knowledge "
             "base context may be in English: translate its meaning faithfully, "
             "but keep commands, file paths, product names, acronyms and "
-            "document titles exactly as written."
+            "document titles exactly as written. Keep it short: at most 6 "
+            "numbered steps, each one short sentence."
         )
 
-    return "Write the entire suggestion in English."
+    return (
+        "Write the entire suggestion in English. Keep it short: at most 6 "
+        "numbered steps, each one short sentence."
+    )
