@@ -14,7 +14,7 @@ npm ci
 npm run dev
 ```
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and sign in with your existing PulseFlow account. Vite forwards `/api/*` to FastAPI at `http://127.0.0.1:8000`, stripping `/api`. This avoids needing to add the React origin to the local API’s CORS settings. For a different backend, set `PULSEFLOW_API_PROXY_TARGET` in `frontend/.env.local` or in the shell before starting Vite. [`frontend/.env.example`](.env.example) lists defaults. The frontend does not connect to PostgreSQL; the local Docker database remains on host port `5434`.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and sign in with your existing PulseFlow account. Vite forwards `/api/*` to FastAPI at `http://127.0.0.1:8000`, stripping `/api`. This avoids needing to add the React origin to the local API’s CORS settings. For a different backend, set `PULSEFLOW_API_PROXY_TARGET` in `frontend/.env.local` or in the shell before starting Vite. [`frontend/.env.example`](.env.example) lists defaults. The frontend connects only to FastAPI and does not depend on the PostgreSQL host port.
 
 ## Build and serve
 
