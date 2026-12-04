@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus, Search } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { pageParams, ticketsQuery, useCategories, useDepartments, useLocations } from '@/api/queries';
-import { priorities, ticketStatuses, type TicketFilters } from '@/api/types';
+import { priorities, ticketStatuses, type Ref, type TicketFilters } from '@/api/types';
 import { Empty, ErrorNotice, Loading, PageHeading, Pagination, Refresh, Section } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/features/auth/session';
@@ -36,6 +36,13 @@ export function Tickets() {
   const isFiltered = Object.keys(filters).length > 0;
   const noDepartment = session?.role === 'support' && !session.user.department_id;
   const lookupError = departments.error ?? categories.error ?? locations.error;
+  const filterOptions: { key: typeof filterKeys[number]; label: string; options: Ref[]; busy?: boolean }[] = [
+    { key: 'status', label: 'Status', options: ticketStatuses.map((name) => ({ id: name, name })) },
+    { key: 'priority', label: 'Priority', options: priorities.map((name) => ({ id: name, name })) },
+    { key: 'category_id', label: 'Category', options: categories.data ?? [], busy: categories.isPending },
+    { key: 'department_id', label: 'Department', options: departments.data ?? [], busy: departments.isPending },
+    { key: 'location_id', label: 'Location', options: locations.data ?? [], busy: locations.isPending },
+  ];
 
   function setFilter(key: typeof filterKeys[number], value: string) {
     const next = new URLSearchParams(params);
@@ -55,19 +62,16 @@ export function Tickets() {
           <Button type="submit" variant="outline"><Search size={16} /> Search</Button>
         </form>
         <div className="filter-grid">
-          {[
-            { key: 'status', label: 'Status', options: ticketStatuses.map((name) => ({ id: name, name })) },
-            { key: 'priority', label: 'Priority', options: priorities.map((name) => ({ id: name, name })) },
-            { key: 'category_id', label: 'Category', options: categories.data ?? [], busy: categories.isPending },
-            { key: 'department_id', label: 'Department', options: departments.data ?? [], busy: departments.isPending },
-            { key: 'location_id', label: 'Location', options: locations.data ?? [], busy: locations.isPending },
-          ].map(({ key, label, options, busy }) => <div className="field" key={key}>
-            <label htmlFor={`filter-${key}`}>{label}</label><select id={`filter-${key}`} value={filters[key as keyof TicketFilters] ?? ''} disabled={busy} onChange={(event) => setFilter(key as keyof TicketFilters, event.target.value)}>
-              <option value="">{busy ? 'Loading…' : 'Any'}</option>
-              {filters[key as keyof TicketFilters] && !options.some((option) => option.id === filters[key as keyof TicketFilters]) && <option value={filters[key as keyof TicketFilters]}>Selected value</option>}
-              {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-            </select>
-          </div>)}
+          {filterOptions.map(({ key, label, options, busy }) => {
+            const value = filters[key] ?? '';
+            return <div className="field" key={key}>
+              <label htmlFor={`filter-${key}`}>{label}</label><select id={`filter-${key}`} value={value} disabled={busy} onChange={(event) => setFilter(key, event.target.value)}>
+                <option value="">{busy ? 'Loading…' : 'Any'}</option>
+                {value && !options.some((option) => option.id === value) && <option value={value}>Selected value</option>}
+                {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </div>;
+          })}
         </div>
         {isFiltered && <Button className="mt-2" size="sm" variant="ghost" onClick={() => setParams({})}>Clear filters</Button>}
         {lookupError && <div className="mt-2"><ErrorNotice error={lookupError} retry={() => { void departments.refetch(); void categories.refetch(); void locations.refetch(); }} /></div>}
