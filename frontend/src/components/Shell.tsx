@@ -1,9 +1,10 @@
 import { Activity, Building2, ChevronDown, ChevronRight, ClipboardList, LayoutDashboard, LogOut, Menu, Plus, ShieldCheck, Users, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Suspense, useEffect, useRef } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import type { Role } from '@/api/types';
 import { useAuth } from '@/features/auth/session';
 import { initials, roleName } from '@/lib/utils';
+import { Loading } from './common';
 import { Button } from './ui/button';
 
 const nav = [
@@ -33,15 +34,20 @@ function Navigation({ role, close }: { role: Role; close?: () => void }) {
 export function Shell() {
   const { session, signOut } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement>(null);
   const profile = useRef<HTMLDetailsElement>(null);
-  const main = useRef<HTMLElement>(null);
   useEffect(() => {
     dialog.current?.close();
     if (profile.current) profile.current.open = false;
-    main.current?.querySelector('h1')?.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
-  }, [location.pathname]);
+    if (!location.hash) window.scrollTo(0, 0);
+  }, [location.pathname, location.hash]);
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 761px)');
+    const close = (event: MediaQueryListEvent) => { if (event.matches) dialog.current?.close(); };
+    desktop.addEventListener('change', close);
+    return () => desktop.removeEventListener('change', close);
+  }, []);
   if (!session) return null;
   const { role, user } = session;
   const active = navigationFor(role).find((entry) => entry.path !== '/' && location.pathname.startsWith(entry.path));
@@ -62,11 +68,11 @@ export function Shell() {
           <div className="top-divider" />
           <details ref={profile} className="profile" onKeyDown={(event) => { if (event.key === 'Escape' && profile.current?.open) { profile.current.open = false; profile.current.querySelector('summary')?.focus(); } }}>
             <summary aria-label="Account menu"><span className="avatar" aria-hidden="true">{initials(user.full_name)}</span><span className="profile-name"><strong>{user.full_name}</strong><span>{roleName[role]}</span></span><ChevronDown size={15} /></summary>
-            <div className="profile-panel"><strong>{user.full_name}</strong><p>{user.email}</p><Button variant="ghost" size="sm" onClick={signOut}><LogOut size={16} /> Sign out</Button></div>
+            <div className="profile-panel"><strong>{user.full_name}</strong><p>{user.email}</p><Button variant="ghost" size="sm" onClick={() => { signOut(); void navigate('/login', { replace: true }); }}><LogOut size={16} /> Sign out</Button></div>
           </details>
         </div>
       </header>
-      <main id="main-content" tabIndex={-1} className="content" ref={main}><Outlet /></main>
+      <main id="main-content" tabIndex={-1} className="content"><Suspense fallback={<Loading label="Loading workspace…" />}><Outlet /></Suspense></main>
     </div>
   </div>;
 }

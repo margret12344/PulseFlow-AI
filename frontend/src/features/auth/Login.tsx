@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from './session';
 
 const schema = z.object({
-  email: z.string().trim().min(1, 'Enter your email address.').max(255).email('Enter a valid email address.'),
+  email: z.string().trim().min(1, 'Enter your email address.').max(255, 'Use 255 characters or fewer.')
+    .regex(/^[^\s@]+@[^\s@]+$/, 'Enter a valid email address.'),
   password: z.string().min(1, 'Enter your password.'),
 });
 
@@ -22,7 +23,7 @@ export function Login() {
 
   if (auth.session) {
     const next: unknown = location.state?.from;
-    const safe = typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/login');
+    const safe = typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && !next.startsWith('/login');
     return <Navigate replace to={safe ? next : '/'} />;
   }
 
@@ -54,8 +55,9 @@ export function Login() {
         {auth.expired && <p className="inline-info" role="status">Your session ended. Sign in to continue.</p>}
         <form noValidate className="login-form" onSubmit={handleSubmit(async ({ email, password }) => {
           setError(null);
+          resetField('password');
+          setVisible(false);
           try { await auth.signIn(email, password); } catch (failure) { setError(failure); }
-          finally { resetField('password'); setVisible(false); }
         })}>
           <Field id="login-email" label="Email address" error={errors.email?.message}>
             <input id="login-email" type="email" autoComplete="username" placeholder="name@hospital.org" aria-invalid={!!errors.email} aria-describedby={errors.email && 'login-email-help'} {...register('email')} />

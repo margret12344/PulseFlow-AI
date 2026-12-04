@@ -1,6 +1,6 @@
 import axios, { AxiosHeaders } from 'axios';
 
-const configuredBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+const configuredBase = import.meta.env.VITE_API_BASE_URL || '/api';
 export const client = axios.create({
   baseURL: import.meta.env.DEV ? '/api' : configuredBase,
   allowAbsoluteUrls: false,
@@ -24,7 +24,7 @@ client.interceptors.request.use((config) => {
     config.headers.set('Authorization', `Bearer ${accessToken}`);
   }
   return config;
-});
+}, undefined, { synchronous: true });
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status?: number) {

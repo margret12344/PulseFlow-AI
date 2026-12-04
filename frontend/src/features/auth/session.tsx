@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { tokenStore, ApiError } from '@/api/client';
 import { api } from '@/api/endpoints';
@@ -23,7 +22,6 @@ export function expirationTime(token: string): number {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const queryClient = useQueryClient();
   const [session, setSession] = useState<Session | null>(null);
   const [expired, setExpired] = useState(false);
   const pendingLogin = useRef<AbortController | null>(null);
@@ -31,11 +29,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const end = useCallback((invalid: boolean) => {
     pendingLogin.current?.abort();
     tokenStore.clear();
-    void queryClient.cancelQueries();
-    queryClient.clear();
     setSession(null);
     setExpired(invalid);
-  }, [queryClient]);
+  }, []);
 
   useEffect(() => tokenStore.subscribe(() => end(true)), [end]);
   useEffect(() => {
@@ -59,14 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!user.is_active || !role) throw new ApiError('Your account does not have access to this workspace.', 403);
       if (expiresAt <= Date.now()) throw new ApiError('The server returned an expired session. Sign in again.', 401);
       if (controller.signal.aborted) return;
-      queryClient.clear();
       tokenStore.set(access_token);
       setExpired(false);
       setSession({ user, role, expiresAt });
     } finally {
       if (pendingLogin.current === controller) pendingLogin.current = null;
     }
-  }, [queryClient]);
+  }, []);
 
   return <AuthContext.Provider value={{ session, expired, signIn, signOut: () => end(false) }}>{children}</AuthContext.Provider>;
 }

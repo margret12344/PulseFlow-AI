@@ -63,7 +63,9 @@ export function Tickets() {
             { key: 'location_id', label: 'Location', options: locations.data ?? [], busy: locations.isPending },
           ].map(({ key, label, options, busy }) => <div className="field" key={key}>
             <label htmlFor={`filter-${key}`}>{label}</label><select id={`filter-${key}`} value={filters[key as keyof TicketFilters] ?? ''} disabled={busy} onChange={(event) => setFilter(key as keyof TicketFilters, event.target.value)}>
-              <option value="">{busy ? 'Loading…' : 'Any'}</option>{options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+              <option value="">{busy ? 'Loading…' : 'Any'}</option>
+              {filters[key as keyof TicketFilters] && !options.some((option) => option.id === filters[key as keyof TicketFilters]) && <option value={filters[key as keyof TicketFilters]}>Selected value</option>}
+              {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
             </select>
           </div>)}
         </div>

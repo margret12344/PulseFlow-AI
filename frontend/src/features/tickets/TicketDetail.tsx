@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Building2, Pencil } from 'lucide-react';
-import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useLocation, useParams } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { api } from '@/api/endpoints';
 import { syncTicket, ticketQuery, useCategories, useDepartments, useLocations } from '@/api/queries';
@@ -10,6 +10,7 @@ import { Badge, ErrorNotice, Field, Loading, PageHeading, Section, useFeedback }
 import { Confirm } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/features/auth/session';
+import { AnalysisPanel } from '@/features/reviews/AnalysisPanel';
 import { formatDate, isUuid, lookup, ticketRef, ticketTitle } from '@/lib/utils';
 import { Unavailable } from '@/routes';
 import { ActivityHistory, AssignmentHistory } from './History';
@@ -63,11 +64,15 @@ function TicketActions({ role, ticket, departments }: { role: Role; ticket: Tick
 
 function DetailContent({ ticket, role }: { ticket: Ticket; role: Role }) {
   const [edit, setEdit] = useState(false);
+  const { hash } = useLocation();
   const departments = useDepartments();
   const categories = useCategories();
   const locations = useLocations();
   const editable = canEditTicket(role, ticket.status);
   const lookupError = departments.error ?? categories.error ?? locations.error;
+  useEffect(() => {
+    if (hash === '#ai-analysis') document.getElementById('ai-analysis')?.scrollIntoView?.();
+  }, [hash]);
   return <>
     <PageHeading back={{ to: '/tickets', label: 'Back to tickets' }} title={ticketTitle(ticket)} description={`Ticket ${ticketRef(ticket.id)}`} action={<Badge value={ticket.status} />} />
     {lookupError && <div className="mb-4"><ErrorNotice error={lookupError} retry={() => { void departments.refetch(); void categories.refetch(); void locations.refetch(); }} /></div>}
@@ -77,6 +82,7 @@ function DetailContent({ ticket, role }: { ticket: Ticket; role: Role }) {
           <div className="section-body">{editable && edit ? <TicketForm ticket={ticket} onDone={() => setEdit(false)} /> : <p className="wrap-text text-sm leading-relaxed" dir="auto">{ticket.description}</p>}</div>
         </Section>
         <ActivityHistory id={ticket.id} departments={departments.data} categories={categories.data} locations={locations.data} />
+        {isEditor(role) && <AnalysisPanel ticket={ticket} categories={categories.data} />}
       </div>
       <div className="stack">
         <Section title="Ticket details"><dl className="section-body detail-facts">

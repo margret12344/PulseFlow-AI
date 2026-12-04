@@ -8,10 +8,12 @@ import { Button } from './ui/button';
 export function PageHeading({ section, title, description, action, back }: {
   section?: string; title: string; description?: string; action?: ReactNode; back?: { to: string; label: string };
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   return <header className="page-heading">
     <div className="min-w-0">
       {back ? <Link className="back-link" to={back.to}><ArrowLeft size={15} /> {back.label}</Link> : section && <p className="eyebrow">{section}</p>}
-      <h1 tabIndex={-1}>{title}</h1>
+      <h1 ref={heading} tabIndex={-1} dir="auto">{title}</h1>
       {description && <p className="page-description">{description}</p>}
     </div>
     {action && <div className="page-actions">{action}</div>}

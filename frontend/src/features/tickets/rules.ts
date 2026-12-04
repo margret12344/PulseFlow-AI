@@ -7,7 +7,7 @@ const transitions: Record<TicketStatus, TicketStatus[]> = {
 };
 
 export const isEditor = (role: Role) => role === 'admin' || role === 'support';
-export const allowedStatuses = (status: string) => transitions[status as TicketStatus] ?? [];
+export const allowedStatuses = (status: string) => Object.hasOwn(transitions, status) ? transitions[status as TicketStatus] : [];
 export const canEditTicket = (role: Role, status: string) => status !== 'Closed' && (isEditor(role) || status === 'Open');
 export const canAssignTicket = (role: Role, status: string) => role === 'admin' && (status === 'Open' || status === 'Assigned');
 export const statusAction: Record<TicketStatus, string> = {
