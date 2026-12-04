@@ -184,8 +184,14 @@ test('real FastAPI: administrator, requester and department support complete the
     await desktop.getByRole('button', { name: `Deactivate ${requester.name}` }).click();
     await desktop.getByRole('alertdialog').getByRole('button', { name: 'Deactivate' }).click();
     await expect(desktop.getByRole('button', { name: `Activate ${requester.name}` })).toBeVisible();
-    await mobile.getByRole('button', { name: 'Refresh' }).first().click();
-    await expect(mobile.getByText('Your session ended. Sign in to continue.')).toBeVisible();
+    const ended = mobile.getByText('Your session ended. Sign in to continue.');
+    await expect(async () => {
+      if (await ended.isVisible()) return;
+      const refreshActivity = mobile.getByRole('region', { name: 'Ticket activity' }).getByRole('button', { name: 'Refresh' });
+      // A focus-triggered request may already be in flight with the prior account state.
+      if (await refreshActivity.isEnabled({ timeout: 1500 })) await refreshActivity.click({ timeout: 1500 });
+      await expect(ended).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 18_000 });
     await signIn(mobile, requester, '/users');
     await expect(mobile.getByRole('alert')).toContainText('incorrect, or your account is inactive');
     await desktop.getByRole('button', { name: `Activate ${requester.name}` }).click();

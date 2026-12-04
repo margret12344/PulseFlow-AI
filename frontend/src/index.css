@@ -197,7 +197,11 @@ input:disabled, select:disabled, textarea:disabled { background: #f3f6f7; color:
 .login-help { border-block-start: 1px solid #e5ecef; padding-block-start: 1rem; color: var(--color-muted-foreground); font-size: .81rem; }
 .mobile-brand { display: none; }
 
-@media (max-width: 1000px) { .shell { --sidebar-width: 206px; } .split { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1000px) {
+  .shell { --sidebar-width: 206px; }
+  .sidebar-brand small { white-space: normal; line-height: 1.35; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 760px) {
   .desktop-sidebar { display: none; }
   .shell-body { margin-inline-start: 0; }
